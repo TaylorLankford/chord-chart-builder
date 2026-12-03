@@ -153,9 +153,11 @@ select.key { min-height: 38px; border: 1px solid var(--line); border-radius: 8px
 .line { display: flex; flex-wrap: wrap; align-items: flex-end; min-height: 1.5em; }
 .line + .line { margin-top: .35em; }
 .seg { display: inline-flex; flex-direction: column; }
+.word { display: inline-flex; align-items: flex-end; }
 .ch { font-weight: 700; color: var(--chord); white-space: pre; padding-right: .55em; min-height: 1.3em; line-height: 1.3; }
 .line.nochords .ch { display: none; }
 .line.barline .seg { flex-direction: row; align-items: baseline; }
+.line.barline .word { align-items: baseline; }
 .line.barline .ch { min-height: 0; padding-right: .3em; }
 .line.barline .ly { color: var(--muted); font-weight: 600; }
 .ly { display: flex; white-space: pre; line-height: 1.35; }
@@ -1533,11 +1535,18 @@ function lineHTML(l, ctx, atKey) {
   const T = l.text, n = T.length;
   if (!n && !l.chords.length) return '<div class="line blank-line"></div>';
   const br = new Set(l.breaks);
-  const bounds = [...new Set([0].concat(l.chords.map(c => Math.min(c.pos, n))))].sort((a, b) => a - b);
+  // A chord inside a word also cuts the line where that word starts, so the word's pieces can be held together below.
+  const midWord = (p) => p > 0 && p < n && (br.has(p) || (isLetter(T[p - 1]) && isLetter(T[p])));
+  const wordStart = (p) => { while (p > 0 && isLetter(T[p - 1])) p--; return p; };
+  const cuts = [0]; l.chords.forEach(c => { const p = Math.min(c.pos, n); cuts.push(p); if (midWord(p)) cuts.push(wordStart(p)); });
+  const bounds = [...new Set(cuts)].sort((a, b) => a - b);
   const chordAt = new Map(l.chords.map(c => [Math.min(c.pos, n), c.name]));
   let h = '<div class="line' + (l.chords.length ? "" : " nochords") + (isBarLine(l) ? " barline" : "") + '"' + (ctx ? ' data-s="' + ctx.sec + '" data-l="' + ctx.li + '"' : "") + ">";
+  let inWord = false;
   for (let bi = 0; bi < bounds.length; bi++) {
     const a = bounds[bi], b = bi + 1 < bounds.length ? bounds[bi + 1] : n; const last = bi === bounds.length - 1;
+    // Columns joined inside a word sit in one "word" box, so the line can only wrap between words.
+    if (!inWord && !last && midWord(b)) { h += '<span class="word">'; inWord = true; }
     const cn = chordAt.get(a);
     const sc = cn ? shownChord(cn, song) : ""; const shown = cn ? esc(display === "numerals" ? toRoman(sc, atKey || song.key) : sc) : "";
     h += '<span class="seg"><span class="ch">' + (cn ? (ctx ? '<span class="chord" data-p="' + a + '" title="' + esc(cn) + '">' + shown + "</span>" : shown) : "​") + '</span><span class="ly">';
@@ -1554,6 +1563,7 @@ function lineHTML(l, ctx, atKey) {
       else h += '<span class="gap"></span>';
     }
     h += "</span></span>";
+    if (inWord && (last || !midWord(b))) { h += "</span>"; inWord = false; }
   }
   return h + "</div>";
 }
